@@ -111,6 +111,15 @@ input[type="range"]{width:100%;accent-color:var(--accent)}
 .after{margin-top:18px;display:grid;gap:12px}
 .after.urgent{border-color:var(--warn)}
 .callout{margin-top:14px;font-size:.88rem;color:var(--muted)}
+.checkrow{display:flex;gap:12px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--field);cursor:pointer}
+.checkrow input{margin-top:4px;accent-color:var(--accent)}
+.checkrow b{display:block;font-size:.95rem}
+.checkrow small{display:block;color:var(--muted);font-size:.84rem;margin-top:2px}
+.checkrow:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.checkrow:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.contact-box{display:grid;gap:14px}
+.contact-note{background:var(--warn-soft);border-radius:10px;padding:12px 14px;display:grid;gap:2px;font-size:.92rem;overflow-wrap:anywhere}
+.contact-note b{color:var(--warn);font-size:.76rem;letter-spacing:.04em}
 
 .list{display:grid;gap:12px;margin-top:16px}
 .empty{margin-top:18px;color:var(--muted);padding:22px;border:1px dashed var(--line);border-radius:12px;text-align:center}
@@ -227,6 +236,14 @@ td.y{color:var(--ok);font-weight:600} td.n{color:var(--muted)}
             <label class="choice"><input type="radio" name="tujuan" value="pribadi"><span><b>Simpan untuk saya saja</b><small>Hanya muncul di Riwayat milikmu. Tidak ada guru yang membacanya.</small></span></label>
           </div>
         </fieldset>
+        <div class="contact-box" id="contactBox" hidden>
+          <label class="checkrow" for="kontak"><input type="checkbox" id="kontak"><span><b>Saya mau guru BK menghubungi saya</b><small>Pilihan ini sepenuhnya milikmu. Kalau tidak dicentang, guru BK tidak akan tahu siapa kamu.</small></span></label>
+          <div class="field" id="kontakWrap" hidden>
+            <label for="kontakInfo">Nama dan kelas</label>
+            <input id="kontakInfo" type="text" maxlength="120" autocomplete="off" placeholder="Contoh: Rina, XI IPA 3">
+            <p class="hint">Hanya guru BK yang bisa melihat ini. Kamu bisa mencabut izinnya kapan saja dari tab Riwayat.</p>
+          </div>
+        </div>
         <div class="actions"><button id="sendBtn" class="btn primary" type="submit" disabled>Tulis ceritamu dulu</button></div>
         <p class="note" id="fnote" role="status"></p>
       </form>
@@ -238,6 +255,7 @@ td.y{color:var(--ok);font-weight:600} td.n{color:var(--muted)}
             <li>Guru BK hanya melihat kode acak untuk tiap pengirim. Database tidak memberi mereka nama maupun akun pengirim.</li>
             <li>Tanggal kirim tersimpan, jamnya tidak.</li>
             <li>Tulisan yang tidak diteruskan hanya bisa dibaca olehmu.</li>
+            <li>Identitasmu hanya terlihat oleh guru BK kalau kamu sendiri mencentang pilihan untuk dihubungi. Izin itu bisa kamu cabut kapan saja.</li>
             <li>Layanan ini pelengkap, bukan pengganti bertemu langsung dengan guru BK.</li>
           </ul>
         </details>
@@ -490,21 +508,29 @@ function setupForm(){
     $('#moodLbl').textContent = MOODS[+mood.value - 1];
     var tujuan = ($('input[name="tujuan"]:checked') || {}).value;
     var okText = ta.value.trim().length >= 10;
-    btn.disabled = !okText || !tujuan || S.sending;
-    btn.textContent = !okText ? 'Tulis ceritamu dulu' : (!tujuan ? 'Pilih tujuan tulisan' : (tujuan === 'kirim' ? 'Teruskan ke guru BK' : 'Simpan untuk saya'));
+    $('#contactBox').hidden = tujuan !== 'kirim';
+    var kon = tujuan === 'kirim' && $('#kontak').checked;
+    $('#kontakWrap').hidden = !kon;
+    var okKon = !kon || $('#kontakInfo').value.trim().length >= 2;
+    btn.disabled = !okText || !tujuan || !okKon || S.sending;
+    btn.textContent = !okText ? 'Tulis ceritamu dulu' : (!tujuan ? 'Pilih tujuan tulisan' : (!okKon ? 'Isi nama dan kelas dulu' : (tujuan === 'kirim' ? 'Teruskan ke guru BK' : 'Simpan untuk saya')));
   }
   ta.addEventListener('input', refresh); mood.addEventListener('input', refresh);
+  $('#kontak').addEventListener('change', refresh); $('#kontakInfo').addEventListener('input', refresh);
   document.querySelectorAll('input[name="tujuan"]').forEach(function(r){ r.addEventListener('change', refresh); });
   $('#f').addEventListener('submit', async function(e){
     e.preventDefault();
     var tujuan = ($('input[name="tujuan"]:checked') || {}).value; var teks = ta.value.trim();
     if (teks.length < 10 || !tujuan || S.sending) return;
-    var row = { teks:teks, kategori:($('input[name="kat"]:checked') || {}).value || 'lain', mood:+mood.value, tujuan:tujuan, urgent:isUrgent(teks) };
+    var kon = tujuan === 'kirim' && $('#kontak').checked;
+    var row = { teks:teks, kategori:($('input[name="kat"]:checked') || {}).value || 'lain', mood:+mood.value, tujuan:tujuan, urgent:isUrgent(teks),
+      kontak:kon, kontak_info: kon ? $('#kontakInfo').value.trim() : null };
     S.sending = true; refresh(); setNote($('#fnote'), 'Menyimpan…');
     try {
       var r = await S.sb.from('curhat').insert(row).select('id').single();
       if (r.error) throw r.error;
       ta.value = ''; document.querySelectorAll('input[name="tujuan"]').forEach(function(x){ x.checked = false; });
+      $('#kontak').checked = false; $('#kontakInfo').value = '';
       setNote($('#fnote'), ''); showAfter(tujuan === 'kirim', row, r.data.id); loadRiwayat();
     } catch (err){ setNote($('#fnote'), errMsg(err), true); }
     S.sending = false; refresh();
@@ -514,7 +540,7 @@ function setupForm(){
 function showAfter(forwarded, item, id){
   var box = $('#after'); box.textContent = ''; box.hidden = false; box.classList.toggle('urgent', !!item.urgent);
   box.append(h('h3',{text: forwarded ? 'Ceritamu sudah diteruskan ke guru BK' : 'Ceritamu tersimpan, hanya untukmu', style:'margin:0'}));
-  box.append(h('p',{class:'sub',style:'margin:0',text: forwarded ? 'Namamu tidak ikut terkirim. Balasan guru BK akan muncul di tab Riwayat.' : 'Kamu bisa meneruskannya ke guru BK kapan saja dari tab Riwayat.'}));
+  box.append(h('p',{class:'sub',style:'margin:0',text: forwarded ? (item.kontak ? 'Guru BK akan melihat nama dan kelas yang kamu isi, dan bisa menghubungimu. Balasan juga muncul di tab Riwayat. Kamu bisa mencabut izin ini kapan saja.' : 'Namamu tidak ikut terkirim. Balasan guru BK akan muncul di tab Riwayat.') : 'Kamu bisa meneruskannya ke guru BK kapan saja dari tab Riwayat.'}));
   if (item.urgent){
     box.append(h('p',{text:'Terima kasih sudah menuliskannya. Yang kamu rasakan itu berat dan kamu tidak perlu menghadapinya sendirian. Kalau kamu merasa tidak aman sekarang, bicara langsung dengan orang dewasa yang kamu percaya atau datang ke ruang BK. Kemenkes juga menyediakan layanan konseling lewat Healing119.id.'}));
     if (!forwarded){
@@ -536,7 +562,7 @@ function showAfter(forwarded, item, id){
 function pips(n){ var w = h('span',{class:'pips' + (n >= 4 ? ' hi' : ''),role:'img','aria-label':'Beban ' + MOODS[n-1]}); for (var i = 1; i <= 5; i++) w.append(h('span',{class:'pip' + (i <= n ? ' on' : '')})); return w; }
 function balOf(r){ var b = r.balasan; return Array.isArray(b) ? (b[0] || null) : (b || null); }
 async function loadRiwayat(){
-  var r = await S.sb.from('curhat').select('id,teks,kategori,mood,tujuan,urgent,tgl,balasan(status,balasan,tgl)').order('tgl',{ascending:false});
+  var r = await S.sb.from('curhat').select('id,teks,kategori,mood,tujuan,urgent,tgl,kontak,balasan(status,balasan,tgl)').order('tgl',{ascending:false});
   if (r.error){ setNote($('#rNote'), 'Riwayat belum bisa dimuat. Coba lagi sebentar.', true); return; }
   setNote($('#rNote'), ''); S.rows = r.data || []; S.rLoaded = true; renderRiwayat();
 }
@@ -549,7 +575,7 @@ function buildOwn(r){
   var status = r.tujuan === 'pribadi' ? h('span',{class:'pill plain',text:'Pribadi'}) :
     (st === 'dibalas' ? h('span',{class:'pill ok',text:'Dibalas guru BK'}) : (st === 'dibaca' ? h('span',{class:'pill ok',text:'Sudah dibaca guru BK'}) : h('span',{class:'pill',text:'Terkirim'})));
   var el = h('article',{class:'item'},
-    h('div',{class:'item-head'}, status, h('span',{class:'pill plain',text:CAT[r.kategori] || 'Lainnya'}), pips(r.mood || 3), h('span',{class:'when',style:'margin-left:auto',text:fmtDate(r.tgl)})),
+    h('div',{class:'item-head'}, status, (r.tujuan === 'kirim' && r.kontak) ? h('span',{class:'pill',text:'Kamu minta dihubungi'}) : null, h('span',{class:'pill plain',text:CAT[r.kategori] || 'Lainnya'}), pips(r.mood || 3), h('span',{class:'when',style:'margin-left:auto',text:fmtDate(r.tgl)})),
     h('p',{class:'body',text:r.teks}));
   if (bal && bal.balasan) el.append(h('div',{class:'reply'}, h('b',{text:'Balasan guru BK'}), h('p',{text:bal.balasan})));
   var note = h('p',{class:'note',role:'status'}); var acts = h('div',{class:'actions'});
@@ -574,13 +600,18 @@ function buildOwn(r){
     back.addEventListener('click', function(){ run(back, function(){ return S.sb.rpc('tarik_curhat',{ p_id:r.id }); }); });
     acts.append(back);
   }
+  if (r.tujuan === 'kirim' && r.kontak){
+    var kb = h('button',{class:'btn sm',type:'button'}, 'Cabut izin dihubungi');
+    kb.addEventListener('click', function(){ run(kb, function(){ return S.sb.rpc('cabut_kontak',{ p_id:r.id }); }); });
+    acts.append(kb);
+  }
   if (acts.children.length) el.append(acts);
   el.append(note);
   return el;
 }
 
 /* ---------- kotak masuk moderator ---------- */
-var FILTERS = [['semua','Semua'],['baru','Baru'],['dibaca','Dibaca'],['dibalas','Dibalas'],['urgent','Perlu perhatian']];
+var FILTERS = [['semua','Semua'],['baru','Baru'],['dibaca','Dibaca'],['dibalas','Dibalas'],['urgent','Perlu perhatian'],['kontak','Minta dihubungi']];
 async function loadInbox(){
   if (!isMod()) return;
   var r = await S.sb.rpc('inbox');
@@ -589,14 +620,14 @@ async function loadInbox(){
 }
 function renderMod(){
   var all = S.inbox;
-  var counts = { semua:all.length, baru:0, dibaca:0, dibalas:0, urgent:0 };
-  all.forEach(function(r){ counts[r.status]++; if (r.urgent) counts.urgent++; });
+  var counts = { semua:all.length, baru:0, dibaca:0, dibalas:0, urgent:0, kontak:0 };
+  all.forEach(function(r){ counts[r.status]++; if (r.urgent) counts.urgent++; if (r.kontak) counts.kontak++; });
   var fbox = $('#mFilters'); fbox.textContent = '';
   FILTERS.forEach(function(f){
     fbox.append(h('button',{class:'fbtn',type:'button','aria-pressed':String(S.filter === f[0]),onclick:function(){ S.filter = f[0]; renderMod(); }}, f[1] + ' (' + counts[f[0]] + ')'));
   });
   var rank = { baru:0, dibaca:1, dibalas:2 };
-  var rows = all.filter(function(r){ return S.filter === 'semua' ? true : (S.filter === 'urgent' ? r.urgent : r.status === S.filter); })
+  var rows = all.filter(function(r){ return S.filter === 'semua' ? true : (S.filter === 'urgent' ? r.urgent : (S.filter === 'kontak' ? r.kontak : r.status === S.filter)); })
     .slice().sort(function(a, b){
       if (!!b.urgent !== !!a.urgent) return b.urgent ? 1 : -1;
       if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
@@ -613,9 +644,12 @@ function buildMod(r){
     h('div',{class:'item-head'},
       h('span',{class:'code',text:'Siswa ' + r.kode}),
       r.urgent ? h('span',{class:'pill warn',text:'Perlu perhatian'}) : null,
+      r.kontak ? h('span',{class:'pill',text:'Minta dihubungi'}) : null,
       stPill, h('span',{class:'pill plain',text:CAT[r.kategori] || 'Lainnya'}), pips(r.mood || 3),
       h('span',{class:'when',text:fmtDate(r.tgl)})),
     h('p',{class:'body',text:r.teks}));
+  if (r.kontak && r.kontak_info) el.append(h('div',{class:'contact-note'}, h('b',{text:'SISWA MINTA DIHUBUNGI'}), h('span',{text:r.kontak_info})));
+  if (r.urgent) el.append(h('p',{class:'hint',text:'Cerita ini ditandai perlu perhatian. Pertimbangkan mengajak siswa datang ke ruang BK dan ikuti prosedur sekolah.'}));
   if (r.status === 'dibalas' && r.balasan) el.append(h('div',{class:'reply'}, h('b',{text:'Balasanmu'}), h('p',{text:r.balasan})));
   var note = h('p',{class:'note',role:'status'});
   var ta = h('textarea',{placeholder:'Tulis balasan untuk siswa. Jangan menyebut nama atau data yang bisa mengenali orang lain.',maxlength:'1500','aria-label':'Balasan untuk Siswa ' + r.kode});
